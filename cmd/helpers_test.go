@@ -46,6 +46,7 @@ func (m *mockGW) SandboxCreate(opts gateway.SandboxCreateOpts) error {
 	}
 	return nil
 }
+func (m *mockGW) SandboxConnect(name string) error { return nil }
 func (m *mockGW) SandboxDelete(name string) error {
 	m.deletedNames = append(m.deletedNames, name)
 	return nil

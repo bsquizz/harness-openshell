@@ -62,6 +62,7 @@ func main() {
 
 	root.AddCommand(
 		cmd.NewApplyCmd(harnessDir, cli),
+		cmd.NewAttachCmd(harnessDir, cli),
 		cmd.NewGetCmd(harnessDir, cli),
 		cmd.NewDescribeCmd(harnessDir, cli),
 		cmd.NewDeleteCmd(harnessDir, cli),

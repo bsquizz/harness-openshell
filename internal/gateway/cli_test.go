@@ -17,12 +17,11 @@ func writeStub(t *testing.T, script string) string {
 	return path
 }
 
-func TestProviderList_ParsesTable(t *testing.T) {
+func TestProviderList_ParsesJSON(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tTYPE\tSTATUS\n"
-printf "github\tgithub\tactive\n"
-printf "google-vertex-ai\tgoogle-vertex-ai\tactive\n"
-printf "atlassian\tatlassian\tactive\n"
+cat <<'EOF'
+[{"name":"github","type":"github"},{"name":"google-vertex-ai","type":"google-vertex-ai"},{"name":"atlassian","type":"atlassian"}]
+EOF
 `)
 	gw := New(bin)
 	names, err := gw.ProviderList()
@@ -39,7 +38,7 @@ printf "atlassian\tatlassian\tactive\n"
 
 func TestProviderList_Empty(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tTYPE\tSTATUS\n"
+echo "[]"
 `)
 	gw := New(bin)
 	names, err := gw.ProviderList()
@@ -163,6 +162,22 @@ echo "$@" > `+argsFile+`
 	}
 }
 
+func TestSandboxConnect_Args(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	bin := writeStub(t, `#!/bin/bash
+echo "$@" > `+argsFile+`
+`)
+	gw := New(bin)
+	if err := gw.SandboxConnect("my-agent"); err != nil {
+		t.Fatalf("SandboxConnect: %v", err)
+	}
+	data, _ := os.ReadFile(argsFile)
+	args := strings.TrimSpace(string(data))
+	if args != "sandbox connect my-agent" {
+		t.Errorf("args = %q, want %q", args, "sandbox connect my-agent")
+	}
+}
+
 func TestSandboxDelete_Silent(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
 exit 0
@@ -183,11 +198,11 @@ exit 1
 	}
 }
 
-func TestGatewayList_ParsesActiveAndInactive(t *testing.T) {
+func TestGatewayList_ParsesJSON(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tENDPOINT\tTYPE\tAUTH\n"
-printf "  openshell\thttps://127.0.0.1:17670\tlocal\tmtls\n"
-printf "* openshell-remote-ocp\thttps://gw.example.com:443\tlocal\tmtls\n"
+cat <<'EOF'
+[{"name":"openshell","endpoint":"https://127.0.0.1:17670","active":false},{"name":"openshell-remote-ocp","endpoint":"https://gw.example.com:443","active":true}]
+EOF
 `)
 	gw := New(bin)
 	gateways, err := gw.GatewayList()
@@ -203,16 +218,16 @@ printf "* openshell-remote-ocp\thttps://gw.example.com:443\tlocal\tmtls\n"
 	if !gateways[1].Active {
 		t.Error("second gateway should be active")
 	}
-	if !strings.Contains(gateways[0].Endpoint, "127.0.0.1") {
-		t.Errorf("first endpoint = %q, want 127.0.0.1", gateways[0].Endpoint)
+	if gateways[0].Endpoint != "https://127.0.0.1:17670" {
+		t.Errorf("first endpoint = %q", gateways[0].Endpoint)
 	}
 }
 
-func TestSandboxList_ParsesWithANSI(t *testing.T) {
+func TestSandboxList_ParsesJSON(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tPHASE\n"
-printf "\033[32magent\033[0m\tReady\n"
-printf "\033[32mtest-agent\033[0m\tReady\n"
+cat <<'EOF'
+[{"name":"agent","phase":"Ready"},{"name":"test-agent","phase":"Ready"}]
+EOF
 `)
 	gw := New(bin)
 	names, err := gw.SandboxList()
@@ -227,11 +242,11 @@ printf "\033[32mtest-agent\033[0m\tReady\n"
 	}
 }
 
-func TestSandboxStatus_ParsesTable(t *testing.T) {
+func TestSandboxStatus_ParsesJSON(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tPHASE\n"
-printf "agent\tReady\n"
-printf "test-agent\tStopped\n"
+cat <<'EOF'
+[{"name":"agent","phase":"Ready"},{"name":"test-agent","phase":"Stopped"}]
+EOF
 `)
 	gw := New(bin)
 	infos, err := gw.SandboxStatus()
@@ -251,7 +266,7 @@ printf "test-agent\tStopped\n"
 
 func TestSandboxStatus_Empty(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tPHASE\n"
+echo "[]"
 `)
 	gw := New(bin)
 	infos, err := gw.SandboxStatus()
@@ -265,7 +280,7 @@ printf "NAME\tPHASE\n"
 
 func TestSandboxList_Empty(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tPHASE\n"
+echo "[]"
 `)
 	gw := New(bin)
 	names, err := gw.SandboxList()
@@ -277,11 +292,11 @@ printf "NAME\tPHASE\n"
 	}
 }
 
-func TestActiveGateway_WithStar(t *testing.T) {
+func TestActiveGateway_WithActive(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tENDPOINT\n"
-printf "  local\thttps://127.0.0.1:17670\n"
-printf "* remote\thttps://gw.example.com\n"
+cat <<'EOF'
+[{"name":"local","endpoint":"https://127.0.0.1:17670","active":false},{"name":"remote","endpoint":"https://gw.example.com","active":true}]
+EOF
 `)
 	gw := New(bin)
 	active := gw.ActiveGateway()
@@ -292,8 +307,9 @@ printf "* remote\thttps://gw.example.com\n"
 
 func TestActiveGateway_None(t *testing.T) {
 	bin := writeStub(t, `#!/bin/bash
-printf "NAME\tENDPOINT\n"
-printf "  local\thttps://127.0.0.1:17670\n"
+cat <<'EOF'
+[{"name":"local","endpoint":"https://127.0.0.1:17670","active":false}]
+EOF
 `)
 	gw := New(bin)
 	active := gw.ActiveGateway()

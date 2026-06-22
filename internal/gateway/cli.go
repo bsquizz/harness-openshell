@@ -1,19 +1,17 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/stackrox/harness-openshell/internal/status"
 )
-
-var ansiRE = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 // CLI implements Gateway by shelling out to the openshell binary.
 type CLI struct {
@@ -101,17 +99,13 @@ func (c *CLI) InferenceGet() error {
 }
 
 func (c *CLI) ActiveGateway() string {
-	out, err := c.output("gateway", "list")
+	gateways, err := c.GatewayList()
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		cleaned := ansiRE.ReplaceAllString(line, "")
-		if strings.HasPrefix(cleaned, "*") {
-			fields := strings.Fields(cleaned)
-			if len(fields) > 1 {
-				return fields[1]
-			}
+	for _, g := range gateways {
+		if g.Active {
+			return g.Name
 		}
 	}
 	return ""
@@ -168,11 +162,21 @@ func (c *CLI) ProviderProfileDelete(id string) error {
 }
 
 func (c *CLI) ProviderList() ([]string, error) {
-	out, err := c.output("provider", "list")
+	out, err := c.output("provider", "list", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
-	return parseFirstColumn(out), nil
+	var records []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(out, &records); err != nil {
+		return nil, fmt.Errorf("parsing provider list: %w", err)
+	}
+	names := make([]string, len(records))
+	for i, r := range records {
+		names[i] = r.Name
+	}
+	return names, nil
 }
 
 func (c *CLI) InferenceRemove() error {
@@ -188,33 +192,39 @@ func (c *CLI) SettingsSet(key, value string) error {
 }
 
 func (c *CLI) SandboxList() ([]string, error) {
-	out, err := c.output("sandbox", "list")
+	out, err := c.output("sandbox", "list", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
-	return parseFirstColumn(out), nil
+	var records []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(out, &records); err != nil {
+		return nil, fmt.Errorf("parsing sandbox list: %w", err)
+	}
+	names := make([]string, len(records))
+	for i, r := range records {
+		names[i] = r.Name
+	}
+	return names, nil
 }
 
 func (c *CLI) GatewayList() ([]GatewayInfo, error) {
-	out, err := c.output("gateway", "list")
+	out, err := c.output("gateway", "list", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
-	var gateways []GatewayInfo
-	for i, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if i == 0 || strings.TrimSpace(line) == "" {
-			continue
-		}
-		cleaned := strings.TrimSpace(ansiRE.ReplaceAllString(line, ""))
-		active := strings.HasPrefix(cleaned, "*")
-		fields := strings.Fields(strings.TrimPrefix(cleaned, "*"))
-		if len(fields) >= 2 {
-			gateways = append(gateways, GatewayInfo{
-				Name:     fields[0],
-				Endpoint: fields[1],
-				Active:   active,
-			})
-		}
+	var records []struct {
+		Name     string `json:"name"`
+		Endpoint string `json:"endpoint"`
+		Active   bool   `json:"active"`
+	}
+	if err := json.Unmarshal(out, &records); err != nil {
+		return nil, fmt.Errorf("parsing gateway list: %w", err)
+	}
+	gateways := make([]GatewayInfo, len(records))
+	for i, r := range records {
+		gateways[i] = GatewayInfo{Name: r.Name, Endpoint: r.Endpoint, Active: r.Active}
 	}
 	return gateways, nil
 }
@@ -278,42 +288,30 @@ func (c *CLI) SandboxCreate(opts SandboxCreateOpts) error {
 }
 
 func (c *CLI) SandboxStatus() ([]SandboxInfo, error) {
-	out, err := c.output("sandbox", "list")
+	out, err := c.output("sandbox", "list", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
-	var infos []SandboxInfo
-	for i, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if i == 0 || strings.TrimSpace(line) == "" {
-			continue
-		}
-		cleaned := ansiRE.ReplaceAllString(line, "")
-		fields := strings.Fields(cleaned)
-		if len(fields) >= 2 {
-			infos = append(infos, SandboxInfo{Name: fields[0], Phase: fields[1]})
-		} else if len(fields) == 1 {
-			infos = append(infos, SandboxInfo{Name: fields[0]})
-		}
+	var records []struct {
+		Name  string `json:"name"`
+		Phase string `json:"phase"`
+	}
+	if err := json.Unmarshal(out, &records); err != nil {
+		return nil, fmt.Errorf("parsing sandbox list: %w", err)
+	}
+	infos := make([]SandboxInfo, len(records))
+	for i, r := range records {
+		infos[i] = SandboxInfo{Name: r.Name, Phase: r.Phase}
 	}
 	return infos, nil
 }
 
-func (c *CLI) SandboxDelete(name string) error {
-	return c.silent("sandbox", "delete", name)
+func (c *CLI) SandboxConnect(name string) error {
+	return c.passthrough("sandbox", "connect", name)
 }
 
-func parseFirstColumn(out []byte) []string {
-	var names []string
-	for i, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if i == 0 || strings.TrimSpace(line) == "" {
-			continue
-		}
-		cleaned := ansiRE.ReplaceAllString(line, "")
-		if fields := strings.Fields(cleaned); len(fields) > 0 {
-			names = append(names, fields[0])
-		}
-	}
-	return names
+func (c *CLI) SandboxDelete(name string) error {
+	return c.silent("sandbox", "delete", name)
 }
 
 // passthrough runs the CLI with stdin/stdout/stderr connected.

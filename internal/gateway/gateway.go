@@ -16,6 +16,7 @@ type Gateway interface {
 	SandboxList() ([]string, error)
 	SandboxStatus() ([]SandboxInfo, error)
 	SandboxCreate(opts SandboxCreateOpts) error
+	SandboxConnect(name string) error
 	SandboxDelete(name string) error
 
 	// Policy
